@@ -265,6 +265,16 @@ final class PlayerEngine {
         saveState()
     }
 
+    /// 대기열 맨 뒤에 붙인다(바로 재생이 앨범의 다음 곡을 받는 대로 이어 붙일 때).
+    func append(items: [QueueItem]) {
+        guard !items.isEmpty else { return }
+        guard current != nil else { play(items: items); return }
+        queue.append(contentsOf: items)
+        originalOrder.append(contentsOf: items)
+        refreshPreload()
+        saveState()
+    }
+
     func jump(to item: QueueItem) {
         if let i = queue.firstIndex(of: item) {
             commitListening()

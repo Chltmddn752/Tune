@@ -187,7 +187,8 @@ struct ProviderAlbumScreen: View {
                                     installed: installed,
                                     job: downloadJob(for: track),
                                     number: index + 1,
-                                    artworkSize: 44
+                                    artworkSize: 44,
+                                    playlist: details.tracks
                                 )
                                 Divider().padding(.leading, 34)
                             }
@@ -254,6 +255,11 @@ struct ProviderAlbumScreen: View {
                     }
                 }
                 .disabled(details.tracks.isEmpty || isPreparing)
+
+                GlassIconButton(systemImage: "play.fill", label: "앨범 바로 재생") {
+                    StreamCache.shared.play(details.tracks, startAt: 0, store: store, toasts: toasts)
+                }
+                .disabled(details.tracks.isEmpty)
 
                 extensionMenu
                 Spacer(minLength: 0)
@@ -579,7 +585,8 @@ struct ProviderArtistScreen: View {
                             installed: installed,
                             job: downloadJob(for: track),
                             number: index + 1,
-                            artworkSize: 44
+                            artworkSize: 44,
+                            playlist: tracks
                         )
                         Divider().padding(.leading, 34)
                     }
@@ -777,7 +784,8 @@ struct ProviderPlaylistScreen: View {
                                     installed: installed,
                                     job: downloadJob(for: track),
                                     number: index + 1,
-                                    artworkSize: 44
+                                    artworkSize: 44,
+                                    playlist: details.tracks
                                 )
                                 Divider().padding(.leading, 34)
                             }
@@ -859,6 +867,11 @@ struct ProviderPlaylistScreen: View {
                 .buttonStyle(.plain)
                 .disabled(details.tracks.isEmpty || isPreparing)
                 .accessibilityLabel("플레이리스트 전체 받기")
+
+                GlassIconButton(systemImage: "play.fill", label: "플레이리스트 바로 재생") {
+                    StreamCache.shared.play(details.tracks, startAt: 0, store: store, toasts: toasts)
+                }
+                .disabled(details.tracks.isEmpty)
 
                 if let installed {
                     Menu {

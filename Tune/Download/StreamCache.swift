@@ -102,19 +102,21 @@ final class StreamCache {
 
     // MARK: - 재생
 
-    /// 검색 결과의 곡을 바로 튼다. 받아 둔 게 있으면 즉시, 없으면 받는 대로.
+    /// 검색 결과의 곡 하나를 바로 튼다.
     func play(_ track: ProviderTrack, store: ExtensionStore, toasts: ToastCenter) {
-        let key = Self.key(for: track)
-        if let entry = entries[key], FileManager.default.fileExists(atPath: entry.fileURL.path) {
-            start(entry)
-            return
-        }
-        if loadingID == track.id { return }
+        play([track], startAt: 0, store: store, toasts: toasts)
+    }
+
+    /// 앨범·플레이리스트처럼 여러 곡을 이어서 튼다. 누른 곡부터 받아 틀고,
+    /// 재생 중인 곡보다 두 곡 앞까지만 미리 받아 대기열 뒤에 붙인다.
+    func play(_ tracks: [ProviderTrack], startAt start: Int, store: ExtensionStore, toasts: ToastCenter) {
+        guard tracks.indices.contains(start) else { return }
+        let list = Array(tracks[start...])
+        // 같은 곡을 연달아 누르면(받는 중) 무시한다.
+        if let loadingID, loadingID == list.first?.id, task != nil { return }
         cancelLoading()
-        loadingID = track.id
-        progress = 0
         task = Task { [weak self] in
-            await self?.fetchAndPlay(track, key: key, store: store, toasts: toasts)
+            await self?.runSession(list, store: store, toasts: toasts)
         }
     }
 
@@ -127,38 +129,92 @@ final class StreamCache {
         progress = 0
     }
 
-    private func start(_ entry: Entry) {
-        var updated = entry
-        updated.lastPlayedAt = .now
-        entries[entry.key] = updated
-        save()
-        PlayerEngine.shared.play(items: [QueueItem(stream: updated)])
+    private static let prefetchAhead = 2
+
+    private func runSession(_ tracks: [ProviderTrack], store: ExtensionStore, toasts: ToastCenter) async {
+        var appended: [UUID] = []
+        var skipped = 0
+        defer {
+            if !Task.isCancelled {
+                task = nil
+                loadingID = nil
+                progress = 0
+            }
+        }
+        for track in tracks {
+            guard !Task.isCancelled else { return }
+            if !appended.isEmpty {
+                // 사용자가 다른 곡을 틀었으면(대기열에서 우리 곡이 사라짐) 이어 받기를 멈춘다.
+                guard await waitForRoom(appended) else { return }
+            }
+            guard let entry = await entry(for: track, store: store, toasts: toasts, quiet: !appended.isEmpty) else {
+                guard !Task.isCancelled else { return }
+                skipped += 1
+                continue
+            }
+            guard !Task.isCancelled else { return }
+            var updated = entry
+            updated.lastPlayedAt = .now
+            entries[entry.key] = updated
+            save()
+            let item = QueueItem(stream: updated)
+            if appended.isEmpty {
+                PlayerEngine.shared.play(items: [item])
+            } else {
+                guard let last = appended.last, PlayerEngine.shared.queue.contains(where: { $0.uid == last }) else { return }
+                PlayerEngine.shared.append(items: [item])
+            }
+            appended.append(item.uid)
+        }
+        if skipped > 0, !appended.isEmpty, tracks.count > 1 {
+            toasts.show("재생하지 못한 곡 \(skipped)곡은 건너뛰었어요", symbol: "forward.end")
+        }
     }
 
-    private func fetchAndPlay(_ track: ProviderTrack, key: String, store: ExtensionStore, toasts: ToastCenter) async {
+    /// 재생 중인 곡이 우리가 붙인 곡 중 끝에서 `prefetchAhead`곡 안으로 올 때까지 기다린다.
+    /// 우리 곡이 더 이상 재생 중이 아니면 false.
+    private func waitForRoom(_ appended: [UUID]) async -> Bool {
+        while !Task.isCancelled {
+            guard let current = PlayerEngine.shared.current?.uid,
+                  let position = appended.firstIndex(of: current) else { return false }
+            if appended.count - 1 - position < Self.prefetchAhead { return true }
+            try? await Task.sleep(for: .seconds(1))
+        }
+        return false
+    }
+
+    /// 받아 둔 곡이면 바로, 아니면 받아서 캐시에 넣는다.
+    private func entry(for track: ProviderTrack, store: ExtensionStore, toasts: ToastCenter, quiet: Bool) async -> Entry? {
+        let key = Self.key(for: track)
+        if let entry = entries[key], FileManager.default.fileExists(atPath: entry.fileURL.path) {
+            return entry
+        }
+        loadingID = track.id
+        progress = 0
         defer {
             if loadingID == track.id {
                 loadingID = nil
                 progress = 0
-                box = nil
             }
+            box = nil
         }
         // 정보 전용 확장(Spotify, 멜론 등)의 곡이면 받을 수 있는 확장에서 같은 곡을 찾는다.
         var source = track
-        guard var installed = store.installedExtension(id: track.providerID) else { return }
+        guard var installed = store.installedExtension(id: track.providerID) else { return nil }
         if !installed.manifest.isDownloadProvider {
             guard let match = await ProviderMatching.first(track: track, store: store) else {
-                if !Task.isCancelled { toasts.show("재생할 수 있는 확장에서 이 곡을 찾지 못했어요", symbol: "exclamationmark.circle") }
-                return
+                if !Task.isCancelled, !quiet {
+                    toasts.show("재생할 수 있는 확장에서 이 곡을 찾지 못했어요", symbol: "exclamationmark.circle")
+                }
+                return nil
             }
             installed = match.installed
             source = match.track
         }
-        guard !Task.isCancelled else { return }
+        guard !Task.isCancelled else { return nil }
 
         let quality = Self.streamQuality(for: installed, store: store)
-        let jobID = UUID()
-        let staging = ExtensionPaths.staging(for: jobID)
+        let staging = ExtensionPaths.staging(for: UUID())
         defer { try? FileManager.default.removeItem(at: staging) }
         let clientBox = ProviderClientBox()
         self.box = clientBox
@@ -181,7 +237,7 @@ final class StreamCache {
                 progress: onProgress,
                 logger: { _, _ in }
             )
-            guard !clientBox.isCancelled, !Task.isCancelled else { return }
+            guard !clientBox.isCancelled, !Task.isCancelled else { return nil }
             let downloadedPath = result.filePath
             if let remuxed = try await Task.detached(priority: .userInitiated, operation: {
                 try OpusRemux.convertIfNeeded(URL(fileURLWithPath: downloadedPath))
@@ -219,11 +275,13 @@ final class StreamCache {
             )
             entries[key] = entry
             evictIfNeeded()
-            guard loadingID == track.id else { save(); return }
-            start(entry)
+            return entry
         } catch {
-            guard !clientBox.isCancelled, !Task.isCancelled else { return }
-            toasts.show("바로 재생하지 못했어요 · \(ExtensionErrorText.localized(error))", symbol: "exclamationmark.circle")
+            guard !clientBox.isCancelled, !Task.isCancelled else { return nil }
+            if !quiet {
+                toasts.show("바로 재생하지 못했어요 · \(ExtensionErrorText.localized(error))", symbol: "exclamationmark.circle")
+            }
+            return nil
         }
     }
 

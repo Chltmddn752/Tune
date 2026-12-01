@@ -14,6 +14,8 @@ struct ProviderResultRow: View {
     var artworkSize: CGFloat = 52
     /// 행을 눌렀을 때 할 일을 바깥에서 정한다(선택 모드 등).
     var onTap: (() -> Void)? = nil
+    /// 앨범·플레이리스트 안의 곡이면 그 목록. 바로 재생할 때 이 곡부터 이어서 튼다.
+    var playlist: [ProviderTrack]? = nil
 
     @Environment(DownloadCoordinator.self) private var coordinator
     @Environment(DownloadManager.self) private var downloads
@@ -92,16 +94,16 @@ struct ProviderResultRow: View {
                 if tapAction == StreamCache.TapAction.download.rawValue {
                     coordinator.requestDownload(track: track, store: store, downloads: downloads, toasts: toasts)
                 } else {
-                    stream.play(track, store: store, toasts: toasts)
+                    playFromHere()
                 }
             }
         }
         .contextMenu {
             if !isSelecting {
                 Button {
-                    stream.play(track, store: store, toasts: toasts)
+                    playFromHere()
                 } label: {
-                    Label("바로 재생", systemImage: "play.circle")
+                    Label(playlist == nil ? "바로 재생" : "여기부터 바로 재생", systemImage: "play.circle")
                 }
                 Button {
                     coordinator.requestDownload(track: track, store: store, downloads: downloads, toasts: toasts)
@@ -109,6 +111,14 @@ struct ProviderResultRow: View {
                     Label("받기", systemImage: "arrow.down.circle")
                 }
             }
+        }
+    }
+
+    private func playFromHere() {
+        if let playlist, let index = playlist.firstIndex(where: { $0.id == track.id }) {
+            stream.play(playlist, startAt: index, store: store, toasts: toasts)
+        } else {
+            stream.play(track, store: store, toasts: toasts)
         }
     }
 
