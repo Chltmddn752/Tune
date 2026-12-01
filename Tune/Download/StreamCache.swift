@@ -190,7 +190,7 @@ final class StreamCache {
             }
 
             let file = URL(fileURLWithPath: result.filePath)
-            let ext = file.pathExtension.isEmpty ? "m4a" : source.pathExtension.lowercased()
+            let ext = file.pathExtension.isEmpty ? "m4a" : file.pathExtension.lowercased()
             let fileName = "\(Self.fileStem(for: key)).\(ext)"
             let destination = Self.root.appendingPathComponent(fileName)
             try? FileManager.default.removeItem(at: destination)
