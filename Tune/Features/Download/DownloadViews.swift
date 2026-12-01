@@ -19,6 +19,8 @@ struct ProviderResultRow: View {
     @Environment(DownloadManager.self) private var downloads
     @Environment(ExtensionStore.self) private var store
     @Environment(ToastCenter.self) private var toasts
+    @AppStorage(StreamCache.tapActionKey) private var tapAction = StreamCache.TapAction.play.rawValue
+    private var stream: StreamCache { StreamCache.shared }
 
     var body: some View {
         HStack(spacing: Spacing.m) {
@@ -41,6 +43,19 @@ struct ProviderResultRow: View {
             }
             .frame(width: artworkSize, height: artworkSize)
             .clipShape(RoundedRectangle(cornerRadius: Radius.listArtwork, style: .continuous))
+            .overlay {
+                // 바로 재생하려고 받는 중이면 커버 위에 진행을 보여 준다.
+                if stream.loadingID == track.id {
+                    ZStack {
+                        RoundedRectangle(cornerRadius: Radius.listArtwork, style: .continuous)
+                            .fill(.black.opacity(0.45))
+                        ProgressView(value: stream.progress > 0.01 ? stream.progress : nil)
+                            .progressViewStyle(.circular)
+                            .tint(.white)
+                    }
+                    .accessibilityLabel("재생 준비 중")
+                }
+            }
 
             VStack(alignment: .leading, spacing: 2) {
                 Text(track.title)
@@ -74,11 +89,20 @@ struct ProviderResultRow: View {
             if let onTap {
                 onTap()
             } else if !isSelecting {
-                coordinator.requestDownload(track: track, store: store, downloads: downloads, toasts: toasts)
+                if tapAction == StreamCache.TapAction.download.rawValue {
+                    coordinator.requestDownload(track: track, store: store, downloads: downloads, toasts: toasts)
+                } else {
+                    stream.play(track, store: store, toasts: toasts)
+                }
             }
         }
         .contextMenu {
             if !isSelecting {
+                Button {
+                    stream.play(track, store: store, toasts: toasts)
+                } label: {
+                    Label("바로 재생", systemImage: "play.circle")
+                }
                 Button {
                     coordinator.requestDownload(track: track, store: store, downloads: downloads, toasts: toasts)
                 } label: {

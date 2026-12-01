@@ -288,7 +288,7 @@ final class DownloadManager {
         }
     }
 
-    nonisolated private static func performDownload(
+    nonisolated static func performDownload(
         environment: ProviderEnvironment,
         staging: URL,
         track: ProviderTrack,

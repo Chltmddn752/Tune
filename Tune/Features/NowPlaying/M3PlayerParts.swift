@@ -252,12 +252,24 @@ struct M3PlayerMoreMenu: View {
     @Environment(PlayerEngine.self) private var player
     @Environment(LyricsLoader.self) private var lyricsLoader: LyricsLoader?
     @Environment(\.modelContext) private var modelContext
+    @Environment(ExtensionStore.self) private var extensionStore
+    @Environment(DownloadManager.self) private var downloads
+    @Environment(ToastCenter.self) private var toasts
     @State private var artistChoices: [Artist] = []
 
     var body: some View {
         Menu {
-            Button { goToAlbum() } label: { Label("앨범으로 이동", systemImage: "square.stack") }
-            Button { goToArtist() } label: { Label("아티스트로 이동", systemImage: "music.mic") }
+            if let entry = streamEntry {
+                // 받지 않고 듣는 곡: 보관함에 없으니 이동 메뉴 대신 저장을 보여 준다.
+                Button {
+                    StreamCache.shared.saveToLibrary(entry, store: extensionStore, downloads: downloads, toasts: toasts)
+                } label: {
+                    Label("보관함에 저장", systemImage: "arrow.down.circle")
+                }
+            } else {
+                Button { goToAlbum() } label: { Label("앨범으로 이동", systemImage: "square.stack") }
+                Button { goToArtist() } label: { Label("아티스트로 이동", systemImage: "music.mic") }
+            }
             if let track = currentTrack {
                 AddToPlaylistMenu(tracks: [track])
                 Button {
@@ -297,6 +309,11 @@ struct M3PlayerMoreMenu: View {
             }
             Button("취소", role: .cancel) { artistChoices = [] }
         }
+    }
+
+    private var streamEntry: StreamCache.Entry? {
+        guard let path = player.current?.relativePath else { return nil }
+        return StreamCache.shared.entry(forRelativePath: path)
     }
 
     private var currentTrack: Track? {

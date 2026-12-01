@@ -220,6 +220,9 @@ enum LibraryPaths {
 
     /// 저장된 곡 경로 → 실제 파일 주소 (Tune 폴더 또는 연결한 폴더)
     static func url(forRelative relative: String) -> URL {
+        if relative.hasPrefix(StreamCache.pathPrefix) {
+            return StreamCache.root.appendingPathComponent(String(relative.dropFirst(StreamCache.pathPrefix.count)))
+        }
         if relative.hasPrefix(LinkedFolders.prefix) {
             return LinkedFolders.shared.fileURL(forRelative: relative)
                 ?? URL(fileURLWithPath: "/dev/null/missing").appendingPathComponent(relative)

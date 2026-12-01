@@ -49,6 +49,25 @@ enum ProviderMatching {
         return matches
     }
 
+    /// 처음 찾은 하나만 돌려준다(바로 재생처럼 빨리 하나만 있으면 될 때).
+    @MainActor
+    static func first(track: ProviderTrack, store: ExtensionStore) async -> ProviderMatch? {
+        for provider in store.compatibleInstallableExtensions where provider.id != track.providerID {
+            guard !Task.isCancelled else { return nil }
+            guard let resolved = try? await ExtensionSearch.availability(
+                track: track,
+                extension: provider,
+                store: store
+            ) else { continue }
+            var matched = track
+            matched.providerID = provider.id
+            matched.trackID = resolved.trackID
+            matched.preparedContext = resolved.preparedContext
+            return ProviderMatch(installed: provider, track: matched)
+        }
+        return nil
+    }
+
     /// 정보 전용 확장의 곡 여러 개를 다운로드 확장에서 찾아 바로 대기열에 넣는다.
     /// 앞쪽 확장에서 찾은 곡은 뒤쪽 확장에서 다시 찾지 않는다.
     @MainActor
