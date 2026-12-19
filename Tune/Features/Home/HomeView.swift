@@ -46,6 +46,7 @@ struct HomeView: View {
     @Environment(Router.self) private var router
     @Environment(PlayerEngine.self) private var player
     @Environment(DownloadManager.self) private var downloads
+    @Environment(PickleSyncCenter.self) private var pickle
     @Environment(\.horizontalSizeClass) private var sizeClass
     @AppStorage(M3SettingsKey.userName) private var userName = ""
     /// 스크롤 위치는 위쪽 그라데이션만 읽는다. HomeView가 직접 들고 있으면 스크롤 한 프레임마다
@@ -64,6 +65,11 @@ struct HomeView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 0) {
                     header
+                    // 피클 동기화가 설정돼 있으면 홈 맨 위에 추천곡을 보여 준다.
+                    if pickle.isConfigured {
+                        PickleRecommendationsSection()
+                            .padding(.top, 12)
+                    }
                     if albums.isEmpty && playlists.isEmpty {
                         EmptyLibraryView()
                             .padding(.top, 40)

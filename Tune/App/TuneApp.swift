@@ -12,6 +12,7 @@ struct TuneApp: App {
     @State private var downloads = DownloadManager.shared
     @State private var toasts = ToastCenter()
     @State private var downloadCoordinator = DownloadCoordinator()
+    @State private var pickle = PickleSyncCenter.shared
     @AppStorage(SettingsKey.theme) private var theme: ThemeOption = .system
     @AppStorage(SettingsKey.accent) private var accent: AccentOption = .pink
     @Environment(\.scenePhase) private var scenePhase
@@ -50,6 +51,7 @@ struct TuneApp: App {
                 .environment(toasts)
                 .environment(ActivityCenter.shared)
                 .environment(downloadCoordinator)
+                .environment(pickle)
                 .fontDesign(.rounded)
                 .preferredColorScheme(theme.colorScheme)
                 .onOpenURL { url in
@@ -70,6 +72,9 @@ struct TuneApp: App {
                     LibraryMaintenance.mergeSplitAlbums(context: container.mainContext)
                     LibraryMatcher.pruneWishlist(context: container.mainContext)
                     importer.startWatching(context: container.mainContext)
+                    pickle.attach(context: container.mainContext, downloads: downloads, extensionStore: extensions)
+                    pickle.scheduleSync(reason: .foreground)
+                    Task { @MainActor in await pickle.refreshRecommendations(quiet: true) }
                 }
                 .onChange(of: scenePhase) { _, phase in
                     switch phase {
@@ -77,11 +82,15 @@ struct TuneApp: App {
                         Task {
                             await importer.scanDocuments(context: container.mainContext)
                             importer.startWatching(context: container.mainContext)
+                            pickle.scheduleSync(reason: .foreground)
+                            Task { @MainActor in await pickle.refreshRecommendations(quiet: true) }
                         }
                     case .background:
                         // 이 기기에서 고친 플레이리스트를 다른 기기가 볼 수 있게 파일로 남긴다.
                         PlaylistSync.sync(context: container.mainContext)
                         importer.stopWatching()
+                        // 앱이 잠들기 전에 바뀐 취향을 한 번 올려 둔다(실패해도 조용히 넘어간다).
+                        Task { _ = await pickle.syncNow(context: container.mainContext, manual: false) }
                     default:
                         break
                     }

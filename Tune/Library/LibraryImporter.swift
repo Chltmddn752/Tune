@@ -130,6 +130,7 @@ final class LibraryImporter {
 
         PlayerEngine.shared.removeTracks(ids)
         lastResult = "폴더에서 빠진 \(missing.count)곡을 보관함에서 뺐어요"
+        PickleSyncCenter.shared.scheduleSync(reason: .library)
         return missing.count
     }
 
@@ -433,6 +434,7 @@ final class LibraryImporter {
         if announce || added > 0 {
             lastResult = skipped > 0 ? "\(added)곡을 추가했어요 (중복 \(skipped)곡 건너뜀)" : "\(added)곡을 추가했어요"
         }
+        if added > 0 { PickleSyncCenter.shared.scheduleSync(reason: .library) }
     }
 
     /// 확장이 내려받은 파일을 보관함에 넣는다. 태그가 없어도 확장이 준 정보를 쓴다.
@@ -728,6 +730,7 @@ final class LibraryImporter {
             context.delete(album)
         }
         try? context.save()
+        PickleSyncCenter.shared.scheduleSync(reason: .library)
     }
 
     func delete(_ album: Album, context: ModelContext) {
@@ -737,5 +740,6 @@ final class LibraryImporter {
         }
         context.delete(album)
         try? context.save()
+        PickleSyncCenter.shared.scheduleSync(reason: .library)
     }
 }

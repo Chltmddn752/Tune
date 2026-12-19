@@ -475,6 +475,8 @@ final class PlayerEngine {
         try? modelContext?.save()
         MPRemoteCommandCenter.shared().likeCommand.isActive = track.isFavorite
         publishSharedState(force: true)
+        // 피클 동기화: 좋아요가 바뀌면 조용히 올린다.
+        PickleSyncCenter.shared.scheduleSync(reason: .favorite)
     }
 
     // MARK: - 내부: 곡 불러오기
@@ -677,6 +679,8 @@ final class PlayerEngine {
         updateNowPlayingInfo()
         publishSharedState(force: true)
         saveState()
+        // 피클 동기화: 곡 재생을 시작하면 짧게 모았다가 올린다.
+        if isPlaying { PickleSyncCenter.shared.scheduleSync(reason: .playStart) }
     }
 
     // MARK: - 재생 기록
@@ -705,6 +709,8 @@ final class PlayerEngine {
         }
         try? modelContext.save()
         listened = 0
+        // 피클 동기화: 30초 이상 들은 기록(최근 재생)이 쌓이면 올린다.
+        PickleSyncCenter.shared.scheduleSync(reason: .play)
     }
 
     private func fetchTrack(_ id: UUID) -> Track? {
