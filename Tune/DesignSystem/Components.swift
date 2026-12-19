@@ -364,6 +364,7 @@ struct TrackMenuItems: View {
             Button {
                 track.isFavorite.toggle()
                 try? modelContext.save()
+                PickleSyncCenter.shared.scheduleSync(reason: .favorite)
             } label: {
                 Label(track.isFavorite ? "좋아요 취소" : "좋아요", systemImage: track.isFavorite ? "heart.slash" : "heart")
             }

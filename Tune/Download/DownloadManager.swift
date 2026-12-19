@@ -280,6 +280,9 @@ final class DownloadManager {
                 : "\(imported.title) 다운로드 완료"
             lastMessage = completedMessage
             finishActivity(completedMessage)
+            // 피클 동기화: 새로 받은 곡이 보관함에 들어오면 올린다(추천곡 상태도 여기서 완료로 바뀐다).
+            PickleSyncCenter.shared.reconcileJobs()
+            PickleSyncCenter.shared.scheduleSync(reason: .library)
             try? FileManager.default.removeItem(at: staging)
             finishWorker(job.id)
         } catch {

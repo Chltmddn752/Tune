@@ -63,6 +63,7 @@ struct SettingsView: View {
                     category("보관함", "음악 가져오기, 연결한 폴더, 저장 공간", "square.stack") { libraryPage }
                     category("가져오기 · 정리", "CSV 플레이리스트, 중복, 태그 정리", "wand.and.stars") { tidyPage }
                     category("다운로드", "음원 확장, 기본 음질, 바로 재생", "arrow.down.circle") { downloadPage }
+                    category("피클 동기화", "동기화 주소·토큰, 추천곡", "arrow.triangle.2.circlepath") { picklePage }
                     category("알림 · 기록", "진행 안내, 검색어·재생 기록", "bell") { historyPage }
                     category("정보", "버전, 위젯 연결, 가사 싱크 진단", "info.circle") { aboutPage }
                 }
@@ -562,6 +563,14 @@ struct SettingsView: View {
             }
             M3Footnote(text: "받은 파일은 \(downloadSettings.displayPath)에 저장되고 보관함에 자동으로 들어와요.")
             StreamSettingsSection()
+        }
+    }
+
+    // MARK: 피클 동기화
+
+    private var picklePage: some View {
+        page("피클 동기화") {
+            PickleSyncSection()
         }
     }
 
