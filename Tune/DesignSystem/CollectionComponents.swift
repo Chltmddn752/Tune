@@ -123,6 +123,8 @@ struct WideTrackRow: View {
     var leading: Leading = .artwork
     var showArtist = true
     var textColor: Color = .primary
+    /// 플레이리스트 안에서 보여 줄 때만 넣는다. 넣으면 "플레이리스트에서 빼기"가 생긴다.
+    var playlist: Playlist? = nil
     let action: () -> Void
 
     @Environment(PlayerEngine.self) private var player
@@ -177,7 +179,7 @@ struct WideTrackRow: View {
                         .opacity(0.6)
                         .frame(width: 56, alignment: .trailing)
 
-                    Menu { TrackMenuItems(track: track) } label: {
+                    Menu { TrackMenuItems(track: track, playlist: playlist) } label: {
                         Image(systemName: "ellipsis")
                             .frame(width: 36, height: 44)
                             .contentShape(Rectangle())
@@ -188,7 +190,7 @@ struct WideTrackRow: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .contextMenu { TrackMenuItems(track: track) }
+            .contextMenu { TrackMenuItems(track: track, playlist: playlist) }
 
             Divider()
                 .overlay(textColor.opacity(0.12))

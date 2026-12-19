@@ -239,8 +239,11 @@ struct TrackRow: View {
     var showArtist = true
     var queue: [Track] = []
     var context: PlaybackContext = .none
+    /// 플레이리스트 안에서 보여 줄 때만 넣는다. 넣으면 "플레이리스트에서 빼기"가 생긴다.
+    var playlist: Playlist? = nil
 
     @Environment(PlayerEngine.self) private var player
+    @Environment(\.modelContext) private var modelContext
 
     private var isCurrent: Bool { player.current?.trackID == track.id }
 
@@ -304,7 +307,7 @@ struct TrackRow: View {
                         .foregroundStyle(Color.tuneAccent)
                 }
                 Menu {
-                    TrackMenuItems(track: track)
+                    TrackMenuItems(track: track, playlist: playlist)
                 } label: {
                     Image(systemName: "ellipsis")
                         .font(.body)
@@ -319,7 +322,7 @@ struct TrackRow: View {
         }
         .buttonStyle(.plain)
         .contextMenu {
-            TrackMenuItems(track: track)
+            TrackMenuItems(track: track, playlist: playlist)
         } preview: {
             ArtworkView(file: track.artworkFile, cornerRadius: Radius.playerArtwork,
                         colorHex: track.album?.colorHex,
@@ -332,7 +335,15 @@ struct TrackRow: View {
             }
             .tint(Color.tuneAccent)
         }
-        .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+        .swipeActions(edge: .trailing, allowsFullSwipe: playlist == nil) {
+            if let playlist {
+                Button(role: .destructive) {
+                    playlist.removeTrack(track.id, context: modelContext)
+                    try? modelContext.save()
+                } label: {
+                    Label("플레이리스트에서 빼기", systemImage: "minus.circle")
+                }
+            }
             Button { player.playLater([track]) } label: {
                 Label("나중에 재생", systemImage: "text.line.last.and.arrowtriangle.forward")
             }
@@ -344,6 +355,8 @@ struct TrackRow: View {
 /// 곡 … 메뉴와 길게 누르기 메뉴의 공통 항목
 struct TrackMenuItems: View {
     let track: Track
+    /// 플레이리스트 안에서 열었을 때만 넣는다. "플레이리스트에서 빼기" 항목이 붙는다.
+    var playlist: Playlist? = nil
     @Environment(PlayerEngine.self) private var player
     @Environment(Router.self) private var router
     @Environment(LibraryImporter.self) private var importer
@@ -393,10 +406,18 @@ struct TrackMenuItems: View {
             }
         }
         Section {
+            if let playlist {
+                Button {
+                    playlist.removeTrack(track.id, context: modelContext)
+                    try? modelContext.save()
+                } label: {
+                    Label("플레이리스트에서 빼기", systemImage: "minus.circle")
+                }
+            }
             Button(role: .destructive) {
                 importer.delete(track, context: modelContext)
             } label: {
-                Label("보관함에서 삭제", systemImage: "trash")
+                Label(playlist == nil ? "보관함에서 삭제" : "보관함에서 삭제 (파일도 지움)", systemImage: "trash")
             }
         }
     }

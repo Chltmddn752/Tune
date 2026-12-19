@@ -158,6 +158,27 @@ final class PlaylistEntry {
     }
 }
 
+extension Playlist {
+    /// 플레이리스트에서 곡을 뺀다. 곡 파일, 보관함 항목, 다른 플레이리스트는 그대로 둔다.
+    /// 같은 곡이 두 번 들어 있으면 그 곡의 항목을 모두 뺀다.
+    @discardableResult
+    func removeTrack(_ trackID: UUID, context: ModelContext) -> Int {
+        removeEntries(entries.filter { $0.trackID == trackID }, context: context)
+    }
+
+    /// 플레이리스트 항목들을 뺀 뒤 남은 항목의 순서를 0부터 다시 매긴다.
+    @discardableResult
+    func removeEntries(_ targets: [PlaylistEntry], context: ModelContext) -> Int {
+        guard !targets.isEmpty else { return 0 }
+        let removed = Set(targets.map(\.id))
+        for entry in targets { context.delete(entry) }
+        let remaining = entries.filter { !removed.contains($0.id) }.sorted { $0.order < $1.order }
+        for (index, entry) in remaining.enumerated() where entry.order != index { entry.order = index }
+        updatedAt = .now
+        return targets.count
+    }
+}
+
 /// 30초 이상 들은 재생 한 번. 통계용이라 곡 정보를 같이 저장한다.
 @Model
 final class PlayEvent {
