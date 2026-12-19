@@ -104,9 +104,15 @@ struct PlaylistView: View {
     @State private var photoItem: PhotosPickerItem?
     @State private var showPhotoPicker = false
 
-    private var tracks: [Track] {
+    private var tracks: [Track] { rows.map { $0.track } }
+
+    /// 화면에 보이는 항목과 곡을 짝지어 둔다. 곡이 없어진 옛 항목은 건너뛰므로 편집·빼기가 엉뚱한 항목을 건드리지 않는다.
+    private var rows: [(entry: PlaylistEntry, track: Track)] {
         let byID = Dictionary(allTracks.map { ($0.id, $0) }, uniquingKeysWith: { a, _ in a })
-        return playlist.sortedEntries.compactMap { byID[$0.trackID] }
+        return playlist.sortedEntries.compactMap { entry -> (entry: PlaylistEntry, track: Track)? in
+            guard let track = byID[entry.trackID] else { return nil }
+            return (entry: entry, track: track)
+        }
     }
 
     var body: some View {
@@ -209,7 +215,7 @@ struct PlaylistView: View {
 
                 LazyVStack(spacing: 0) {
                     ForEach(Array(current.enumerated()), id: \.element.id) { index, track in
-                        WideTrackRow(track: track, leading: .artwork, textColor: wideTextColor) {
+                        WideTrackRow(track: track, leading: .artwork, textColor: wideTextColor, playlist: playlist) {
                             player.play(current, startAt: index, context: .playlist(playlist.id))
                         }
                     }
@@ -260,7 +266,7 @@ struct PlaylistView: View {
 
             Section {
                 ForEach(current) { track in
-                    TrackRow(track: track, queue: current, context: .playlist(playlist.id))
+                    TrackRow(track: track, queue: current, context: .playlist(playlist.id), playlist: playlist)
                 }
                 .onMove(perform: move)
                 .onDelete(perform: remove)
@@ -278,17 +284,26 @@ struct PlaylistView: View {
     }
 
     private func move(from source: IndexSet, to destination: Int) {
-        var entries = playlist.sortedEntries
+        var entries = rows.map { $0.entry }
         entries.move(fromOffsets: source, toOffset: destination)
-        for (i, entry) in entries.enumerated() { entry.order = i }
+        var order = 0
+        for entry in entries { entry.order = order; order += 1 }
+        // 화면에 없는(곡이 아직 없는) 옛 항목은 뒤로 밀어 둔다.
+        let shown = Set(entries.map(\.id))
+        for entry in playlist.sortedEntries where !shown.contains(entry.id) {
+            entry.order = order
+            order += 1
+        }
         playlist.updatedAt = .now
         try? modelContext.save()
     }
 
+    /// 편집 모드의 빨간 빼기, 그리고 곡 메뉴·밀어서 빼기가 같이 쓰는 길.
     private func remove(at offsets: IndexSet) {
-        let entries = playlist.sortedEntries
-        for i in offsets where entries.indices.contains(i) { modelContext.delete(entries[i]) }
-        playlist.updatedAt = .now
+        let visible = rows
+        let targets = offsets.compactMap { visible.indices.contains($0) ? visible[$0].entry : nil }
+        guard !targets.isEmpty else { return }
+        playlist.removeEntries(targets, context: modelContext)
         try? modelContext.save()
     }
 }
