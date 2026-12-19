@@ -6,6 +6,7 @@ struct PickleRecommendationsSection: View {
     @Environment(PickleSyncCenter.self) private var pickle
     @Environment(DownloadCoordinator.self) private var coordinator
     @Environment(ToastCenter.self) private var toasts
+    @Environment(Router.self) private var router
     @Environment(\.horizontalSizeClass) private var sizeClass
 
     @State private var isDownloadingAll = false
@@ -16,6 +17,14 @@ struct PickleRecommendationsSection: View {
         let padding = Spacing.screen(sizeClass)
         VStack(alignment: .leading, spacing: 10) {
             header(padding: padding)
+
+            if !pickle.recommendations.isEmpty {
+                // 받은 곡이 어떤 플레이리스트로 묶이는지 미리 알려 준다(확장 플레이리스트 받기 안내와 같은 자리).
+                Text("받은 곡과 이미 보관함에 있는 곡은 '\(pickle.recommendationPlaylistName)' 플레이리스트로 묶여요.")
+                    .font(.m3BodySmall)
+                    .foregroundStyle(Color.m3OnSurfaceVariant)
+                    .padding(.horizontal, padding + 6)
+            }
 
             if pickle.recommendations.isEmpty {
                 emptyCard(padding: padding)
@@ -171,6 +180,11 @@ struct PickleRecommendationsSection: View {
                 toasts.show(outcome.message, symbol: "exclamationmark.circle", actionTitle: "설치") {
                     coordinator.showSetupSheet = true
                 }
+            } else if let playlistID = outcome.playlistID, outcome.queued > 0 || outcome.playlistAdded > 0 {
+                // 받은 곡과 이미 있던 곡은 '피클 추천' 플레이리스트 하나로 묶인다.
+                toasts.show(outcome.playlistMessage, symbol: "music.note.list", actionTitle: "열기") {
+                    router.open(.playlist(playlistID))
+                }
             } else {
                 toasts.show(outcome.message, symbol: outcome.queued > 0 ? "arrow.down.circle.fill" : "info.circle")
             }
@@ -186,6 +200,7 @@ private struct PickleRecommendationRow: View {
     @Environment(PickleSyncCenter.self) private var pickle
     @Environment(DownloadCoordinator.self) private var coordinator
     @Environment(ToastCenter.self) private var toasts
+    @Environment(Router.self) private var router
     @State private var isBusy = false
 
     var body: some View {
@@ -288,7 +303,15 @@ private struct PickleRecommendationRow: View {
             isBusy = false
             switch outcome.kind {
             case .queued:
-                toasts.show(outcome.message, symbol: "arrow.down.circle.fill")
+                if let playlistID = outcome.playlistID {
+                    // 한 곡만 받아도 같은 '피클 추천' 플레이리스트에 들어간다.
+                    toasts.show("\(outcome.message) · '\(pickle.recommendationPlaylistName)'에 담아요",
+                                symbol: "arrow.down.circle.fill", actionTitle: "열기") {
+                        router.open(.playlist(playlistID))
+                    }
+                } else {
+                    toasts.show(outcome.message, symbol: "arrow.down.circle.fill")
+                }
             case .owned:
                 toasts.show(outcome.message, symbol: "checkmark.circle")
             case .noExtension:

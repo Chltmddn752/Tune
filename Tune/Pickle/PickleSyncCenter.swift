@@ -52,9 +52,14 @@ final class PickleSyncCenter {
     // MARK: 추천곡
 
     private(set) var recommendations: [PickleRecommendation] = []
+    /// 서버가 추천 목록과 함께 내려준 note. '피클 추천' 플레이리스트 이름으로 쓴다.
+    private(set) var recommendationsNote = ""
     private(set) var recommendationsUpdatedAt: String?
     private(set) var recommendationsError: String?
     private(set) var isLoadingRecommendations = false
+
+    /// 피클 추천 플레이리스트 이름 (서버 note, 없으면 "피클 추천")
+    var recommendationPlaylistName: String { PicklePlaylist.name(note: recommendationsNote) }
 
     // MARK: 내부
 
@@ -296,6 +301,7 @@ final class PickleSyncCenter {
         do {
             let response = try await PickleAPI.recommendations(base: serverURL, token: token)
             recommendations = response.items.filter { $0.status != "dismissed" }
+            recommendationsNote = response.note?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             recommendationsUpdatedAt = response.updatedAt
             recommendationsError = nil
         } catch {
@@ -374,6 +380,10 @@ final class PickleSyncCenter {
                 completed.append(recID)
                 queuedJobs.removeValue(forKey: recID)
                 changed = true
+                // 플레이리스트 자리 없이 끝난 작업(예전 버전에서 넣은 곡)은 여기서 '피클 추천'에 담는다.
+                if job.playlistTarget == nil, let context {
+                    addCompletedTrackToPlaylist(job: job, recID: recID, context: context)
+                }
             case .failed, .cancelled:
                 queuedJobs.removeValue(forKey: recID)
                 changed = true
@@ -385,6 +395,108 @@ final class PickleSyncCenter {
         if !completed.isEmpty { acknowledge(ids: completed, status: "downloaded") }
     }
 
+    /// 다운로드가 끝난 추천곡을 '피클 추천' 플레이리스트 끝에 담는다.
+    private func addCompletedTrackToPlaylist(job: DownloadJob, recID: String, context: ModelContext) {
+        let tracks = (try? context.fetch(FetchDescriptor<Track>())) ?? []
+        var track: Track?
+        if let relativePath = job.relativePath {
+            track = tracks.first { $0.relativePath == relativePath }
+        }
+        if track == nil, let rec = recommendations.first(where: { $0.id == recID }) {
+            track = ownedTrack(for: rec, in: tracks)
+        }
+        guard let track else { return }
+        let playlist = PicklePlaylist.prepare(note: recommendationsNote, context: context)
+        let target = DownloadPlaylistTarget(playlistID: playlist.id, position: nextPlaylistOrder(in: playlist))
+        PlaylistDownloads.add(trackID: track.id, target: target, context: context)
+        PlaylistSync.scheduleSync(context: context)
+    }
+
+    // MARK: - 추천 플레이리스트
+
+    /// 추천곡 전체를 묶을 플레이리스트와 추천곡별 자리.
+    struct RecommendationPlaylist {
+        var playlistID: UUID
+        var playlistName: String
+        /// 추천곡 id → 플레이리스트 안 순서
+        var positions: [String: Int]
+        /// 이미 보관함에 있어서 이번에 플레이리스트에 바로 담은 곡 수
+        var ownedAdded: Int
+    }
+
+    /// 지금 목록에 보이는 추천곡 전체(이미 보관함에 있는 곡 포함)를 플레이리스트 하나로 묶을 준비를 한다.
+    /// - 이름: 서버 note(너무 길면 앞부분) 또는 "피클 추천"
+    /// - 같은 이름의 피클 추천 플레이리스트가 있으면 새로 만들지 않고 빠진 곡만 채운다.
+    /// - 이미 보관함에 있는 추천곡은 바로 담고, 나머지는 다운로드가 끝났을 때 들어갈 자리를 돌려준다.
+    func prepareRecommendationPlaylist() -> RecommendationPlaylist? {
+        guard let context else { return nil }
+        rebuildOwnedIndex(context: context)
+        let playlist = PicklePlaylist.prepare(note: recommendationsNote, context: context)
+        let tracks = (try? context.fetch(FetchDescriptor<Track>())) ?? []
+        var present = Set(playlist.entries.map(\.trackID))
+        var next = nextPlaylistOrder(in: playlist)
+        var positions: [String: Int] = [:]
+        var added = 0
+        for rec in recommendations {
+            defer { next += 1 }
+            if let track = ownedTrack(for: rec, in: tracks) {
+                guard present.insert(track.id).inserted else { continue }
+                PlaylistDownloads.add(
+                    trackID: track.id,
+                    target: DownloadPlaylistTarget(playlistID: playlist.id, position: next),
+                    context: context
+                )
+                added += 1
+            } else {
+                positions[rec.id] = next
+            }
+        }
+        if added > 0 { PlaylistSync.scheduleSync(context: context) }
+        return RecommendationPlaylist(
+            playlistID: playlist.id,
+            playlistName: playlist.name,
+            positions: positions,
+            ownedAdded: added
+        )
+    }
+
+    /// 플레이리스트 끝 다음에 붙일 순서 번호. 아직 받는 중인 곡이 예약해 둔 자리도 비켜 간다.
+    private func nextPlaylistOrder(in playlist: Playlist) -> Int {
+        var next = PicklePlaylist.nextOrder(in: playlist)
+        if let downloads {
+            for job in downloads.jobs where job.isActive {
+                if let target = job.playlistTarget, target.playlistID == playlist.id, target.position >= next {
+                    next = target.position + 1
+                }
+            }
+        }
+        return next
+    }
+
+    /// 보관함에서 이 추천곡에 해당하는 곡을 찾는다 (isOwned와 같은 규칙).
+    func ownedTrack(for rec: PickleRecommendation, in tracks: [Track]? = nil) -> Track? {
+        let library: [Track]
+        if let tracks {
+            library = tracks
+        } else if let context {
+            library = (try? context.fetch(FetchDescriptor<Track>())) ?? []
+        } else {
+            return nil
+        }
+        let title = TextMatch.normalize(rec.title)
+        guard !title.isEmpty else { return nil }
+        let artist = TextMatch.normalize(rec.artist)
+        for track in library where TextMatch.normalize(track.title) == title {
+            let candidate = TextMatch.normalize(track.artistName)
+            if artist.isEmpty { return track }
+            if candidate.isEmpty || candidate == artist || candidate.contains(artist) || artist.contains(candidate)
+                || TextMatch.similarity(candidate, artist) >= 0.6 {
+                return track
+            }
+        }
+        return nil
+    }
+
     // MARK: - 원터치 다운로드
 
     struct DownloadOutcome {
@@ -392,17 +504,34 @@ final class PickleSyncCenter {
         var kind: Kind
         var message: String
         var title: String
+        /// 곡을 묶는 '피클 추천' 플레이리스트 (만들지 못했으면 nil)
+        var playlistID: UUID? = nil
     }
 
     /// 추천곡 한 곡을 지금 쓰는 다운로드 확장에서 찾아 대기열에 넣는다.
-    /// 이미 보관함에 있으면 받지 않고 표시만 한다.
-    func enqueueDownload(_ rec: PickleRecommendation) async -> DownloadOutcome {
+    /// 이미 보관함에 있으면 받지 않고 '피클 추천' 플레이리스트에만 담는다.
+    /// `playlistTarget`이 있으면 다운로드가 끝났을 때 그 플레이리스트의 그 자리에 들어간다.
+    func enqueueDownload(_ rec: PickleRecommendation, playlistTarget: DownloadPlaylistTarget? = nil) async -> DownloadOutcome {
         let title = rec.title
         if let context { rebuildOwnedIndex(context: context) }
         reconcileJobs()
+        var target = playlistTarget
+        // 한 곡만 받을 때는 여기서 플레이리스트 자리를 정한다(모두 받기는 미리 정해 넘겨준다).
+        func ensurePlaylistTarget() -> DownloadPlaylistTarget? {
+            guard let context else { return target }
+            if target == nil {
+                let playlist = PicklePlaylist.prepare(note: recommendationsNote, context: context)
+                target = DownloadPlaylistTarget(playlistID: playlist.id, position: nextPlaylistOrder(in: playlist))
+            }
+            return target
+        }
         if isOwned(rec) {
+            if let context, let track = ownedTrack(for: rec), let slot = ensurePlaylistTarget() {
+                PlaylistDownloads.add(trackID: track.id, target: slot, context: context)
+                PlaylistSync.scheduleSync(context: context)
+            }
             if rec.status != "skipped" { acknowledge(ids: [rec.id], status: "skipped") }
-            return DownloadOutcome(kind: .owned, message: "이미 보관함에 있어요 · \(title)", title: title)
+            return DownloadOutcome(kind: .owned, message: "이미 보관함에 있어요 · \(title)", title: title, playlistID: target?.playlistID)
         }
         guard let extensionStore, let downloads else {
             return DownloadOutcome(kind: .failed, message: "다운로드 기능을 열 수 없어요", title: title)
@@ -410,7 +539,8 @@ final class PickleSyncCenter {
         if let active = activeJob(for: rec) {
             queuedJobs[rec.id] = active.id
             saveQueuedJobs()
-            return DownloadOutcome(kind: .queued, message: "이미 대기 중이에요 · \(title)", title: title)
+            if let slot = ensurePlaylistTarget() { downloads.attachPlaylistTarget(slot, to: active.id) }
+            return DownloadOutcome(kind: .queued, message: "이미 대기 중이에요 · \(title)", title: title, playlistID: target?.playlistID)
         }
         let providers = extensionStore.compatibleInstallableExtensions
         guard !providers.isEmpty else {
@@ -424,11 +554,11 @@ final class PickleSyncCenter {
                 guard let results = try? await ExtensionSearch.search(query: query, extension: provider, store: extensionStore, limit: 15) else { continue }
                 guard let candidate = bestMatch(for: wanted, in: results.tracks) else { continue }
                 guard let installed = extensionStore.installedExtension(id: candidate.providerID) else { continue }
-                let jobID = downloads.enqueue(track: candidate, extension: installed)
+                let jobID = downloads.enqueue(track: candidate, extension: installed, playlist: ensurePlaylistTarget())
                 queuedJobs[rec.id] = jobID
                 saveQueuedJobs()
                 acknowledge(ids: [rec.id], status: "queued")
-                return DownloadOutcome(kind: .queued, message: "대기열에 넣었어요 · \(candidate.title)", title: title)
+                return DownloadOutcome(kind: .queued, message: "대기열에 넣었어요 · \(candidate.title)", title: title, playlistID: target?.playlistID)
             }
         }
         let names = providers.map(\.title).joined(separator: ", ")
@@ -440,6 +570,11 @@ final class PickleSyncCenter {
         var owned = 0
         var notFound = 0
         var noExtension = false
+        /// 곡을 묶은 '피클 추천' 플레이리스트
+        var playlistID: UUID?
+        var playlistName = ""
+        /// 이미 보관함에 있어서 플레이리스트에 바로 담은 곡 수
+        var playlistAdded = 0
 
         var message: String {
             if noExtension { return "음원을 받으려면 다운로드 확장이 필요해요" }
@@ -449,18 +584,41 @@ final class PickleSyncCenter {
             if notFound > 0 { parts.append("찾지 못한 곡 \(notFound)곡") }
             return parts.isEmpty ? "받을 추천곡이 없어요" : parts.joined(separator: " · ")
         }
+
+        /// 플레이리스트에 어떤 곡들이 들어가는지까지 담은 안내
+        var playlistMessage: String {
+            var parts: [String] = []
+            if queued > 0 { parts.append("\(queued)곡을 받아 넣을게요") }
+            if playlistAdded > 0 { parts.append("이미 있는 \(playlistAdded)곡은 바로 담았어요") }
+            if notFound > 0 { parts.append("찾지 못한 곡 \(notFound)곡") }
+            guard !parts.isEmpty else { return message }
+            return "'\(playlistName)'에 " + parts.joined(separator: " · ")
+        }
     }
 
     /// 보관함에 없고 아직 받지 않은 추천곡을 모두 받는다.
+    /// 받은 곡은 '피클 추천' 플레이리스트 하나로 묶고, 이미 보관함에 있는 추천곡도 그 플레이리스트에 담는다.
     func enqueueAll(_ items: [PickleRecommendation], progress: @escaping @MainActor (Int, Int) -> Void = { _, _ in }) async -> BatchOutcome {
         var outcome = BatchOutcome()
         if let context { rebuildOwnedIndex(context: context) }
+        let prepared = prepareRecommendationPlaylist()
+        if let prepared {
+            outcome.playlistID = prepared.playlistID
+            outcome.playlistName = prepared.playlistName
+            outcome.playlistAdded = prepared.ownedAdded
+        }
         var targets: [PickleRecommendation] = []
         for rec in items {
             if isOwned(rec) {
                 outcome.owned += 1
-            } else if activeJob(for: rec) != nil {
-                continue
+            } else if let active = activeJob(for: rec) {
+                // 이미 받는 중인 곡에도 플레이리스트 자리를 붙인다.
+                if let prepared, let position = prepared.positions[rec.id] {
+                    downloads?.attachPlaylistTarget(
+                        DownloadPlaylistTarget(playlistID: prepared.playlistID, position: position),
+                        to: active.id
+                    )
+                }
             } else if rec.status == "downloaded" {
                 continue
             } else {
@@ -470,7 +628,10 @@ final class PickleSyncCenter {
         for (index, rec) in targets.enumerated() {
             if Task.isCancelled { break }
             progress(index, targets.count)
-            let result = await enqueueDownload(rec)
+            let slot: DownloadPlaylistTarget? = prepared.flatMap { plan in
+                plan.positions[rec.id].map { DownloadPlaylistTarget(playlistID: plan.playlistID, position: $0) }
+            }
+            let result = await enqueueDownload(rec, playlistTarget: slot)
             switch result.kind {
             case .queued: outcome.queued += 1
             case .owned: outcome.owned += 1

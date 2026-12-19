@@ -127,6 +127,8 @@ struct PickleRecommendation: Codable, Identifiable, Hashable, Sendable {
 struct PickleRecommendationsResponse: Decodable, Sendable {
     var ok: Bool?
     var updatedAt: String?
+    /// 피클이 추천 묶음과 함께 남긴 메모. '피클 추천' 플레이리스트 이름으로 쓴다.
+    var note: String?
     var count: Int?
     var pendingCount: Int?
     var items: [PickleRecommendation]

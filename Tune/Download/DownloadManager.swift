@@ -92,6 +92,15 @@ final class DownloadManager {
         return job.id
     }
 
+    /// 이미 대기·진행 중인 작업에 플레이리스트 자리를 붙인다. 같은 플레이리스트면 그대로 둔다.
+    func attachPlaylistTarget(_ target: DownloadPlaylistTarget, to jobID: UUID) {
+        guard let index = jobs.firstIndex(where: { $0.id == jobID }) else { return }
+        guard jobs[index].isActive else { return }
+        if let existing = jobs[index].playlistTarget, existing.playlistID == target.playlistID { return }
+        jobs[index].playlistTarget = target
+        saveNow()
+    }
+
     func cancel(_ jobID: UUID) {
         guard let index = jobs.firstIndex(where: { $0.id == jobID }) else { return }
         guard jobs[index].isActive else { return }
