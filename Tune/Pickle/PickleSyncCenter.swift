@@ -26,6 +26,8 @@ final class PickleSyncCenter {
         static let autoSync = "pickleSyncAuto"
         static let lastSyncAt = "pickleSyncLastAt"
         static let queuedJobs = "pickleSyncQueuedJobs"
+        /// 추천곡을 받을 때 먼저 쓸 다운로드 확장 id. 비어 있으면 자동(유튜브 우선).
+        static let downloadExtension = "pickleSyncDownloadExtension"
         /// SideStore 서명 빌드에서 키체인에 못 넣을 때만 쓰는 기기 저장소 자리.
         static let fallbackToken = "pickleSyncTokenFallback"
     }
@@ -41,6 +43,14 @@ final class PickleSyncCenter {
 
     var autoSyncEnabled: Bool {
         didSet { UserDefaults.standard.set(autoSyncEnabled, forKey: Keys.autoSync) }
+    }
+
+    /// 추천곡을 받을 때 먼저 쓸 다운로드 확장 id. 빈 문자열이면 자동(유튜브 우선).
+    var preferredDownloadExtensionID: String {
+        didSet {
+            guard preferredDownloadExtensionID != oldValue else { return }
+            UserDefaults.standard.set(preferredDownloadExtensionID, forKey: Keys.downloadExtension)
+        }
     }
 
     /// 토큰이 저장돼 있는지 (값 자체는 화면에 보여 주지 않는다)
@@ -78,6 +88,7 @@ final class PickleSyncCenter {
         let defaults = UserDefaults.standard
         serverURL = defaults.string(forKey: Keys.url) ?? ""
         autoSyncEnabled = defaults.object(forKey: Keys.autoSync) as? Bool ?? true
+        preferredDownloadExtensionID = defaults.string(forKey: Keys.downloadExtension) ?? ""
         lastSyncAt = defaults.object(forKey: Keys.lastSyncAt) as? Date
         queuedJobs = Self.loadQueuedJobs()
         token = PickleKeychain.readToken() ?? defaults.string(forKey: Keys.fallbackToken) ?? ""
@@ -497,6 +508,41 @@ final class PickleSyncCenter {
         return nil
     }
 
+    // MARK: - 다운로드 확장 순서
+
+    /// 추천곡을 받을 때 검색·다운로드에 쓸 다운로드 확장을 시도할 순서로 돌려준다.
+    /// - 설정에서 고른 확장이 있으면 그 확장을 1순위로 두고, 나머지 확장은 설치된 순서대로 뒤에 둔다.
+    /// - 자동이면 유튜브 뮤직 계열 확장(id·이름에 ytmusic, youtube, yt 포함)을 먼저 시도한다.
+    /// 뒤에 남는 확장은 앞 확장에서 곡을 찾지 못했을 때만 쓰인다.
+    func orderedDownloadExtensions() -> [InstalledExtension] {
+        let providers = extensionStore?.compatibleInstallableExtensions ?? []
+        guard providers.count > 1 else { return providers }
+        if let preferred = preferredDownloadProvider(in: providers) {
+            return [preferred] + providers.filter { $0.id != preferred.id }
+        }
+        let youtube = providers.filter { Self.isYouTubeDownloadExtension($0) }
+        let others = providers.filter { !Self.isYouTubeDownloadExtension($0) }
+        return youtube + others
+    }
+
+    /// 설정에서 고른 다운로드 확장이 지금 쓸 수 있는 다운로드 확장일 때만 돌려준다.
+    func preferredDownloadProvider(in providers: [InstalledExtension]? = nil) -> InstalledExtension? {
+        let id = preferredDownloadExtensionID.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !id.isEmpty else { return nil }
+        let candidates = providers ?? extensionStore?.compatibleInstallableExtensions ?? []
+        return candidates.first { $0.id == id }
+    }
+
+    /// 자동(유튜브 우선)일 때 다른 확장보다 먼저 시도할 유튜브 뮤직 계열 확장인지.
+    static func isYouTubeDownloadExtension(_ ext: InstalledExtension) -> Bool {
+        let identifiers = [ext.id, ext.manifest.name].map { $0.lowercased() }
+        if identifiers.contains(where: { $0.contains("ytmusic") || $0.contains("youtube") || $0.contains("yt") }) {
+            return true
+        }
+        let titles = [ext.manifest.displayName, ext.title].map { $0.lowercased() }
+        return titles.contains(where: { $0.contains("ytmusic") || $0.contains("youtube") || $0.contains("유튜브") })
+    }
+
     // MARK: - 원터치 다운로드
 
     struct DownloadOutcome {
@@ -542,7 +588,8 @@ final class PickleSyncCenter {
             if let slot = ensurePlaylistTarget() { downloads.attachPlaylistTarget(slot, to: active.id) }
             return DownloadOutcome(kind: .queued, message: "이미 대기 중이에요 · \(title)", title: title, playlistID: target?.playlistID)
         }
-        let providers = extensionStore.compatibleInstallableExtensions
+        // 유튜브 뮤직 계열(또는 설정에서 고른 확장)을 먼저 시도하고, 못 찾으면 다른 확장으로 넘어간다.
+        let providers = orderedDownloadExtensions()
         guard !providers.isEmpty else {
             return DownloadOutcome(kind: .noExtension, message: "음원을 받으려면 다운로드 확장이 필요해요", title: title)
         }

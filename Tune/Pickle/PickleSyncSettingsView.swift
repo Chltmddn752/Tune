@@ -6,6 +6,7 @@ import SwiftUI
 /// - "지금 동기화"로 보관함·좋아요·최근 재생을 바로 올리고, 마지막으로 올린 시각을 보여 준다.
 struct PickleSyncSection: View {
     @Environment(PickleSyncCenter.self) private var pickle
+    @Environment(ExtensionStore.self) private var extensionStore
     @Environment(\.modelContext) private var modelContext
     @Environment(ToastCenter.self) private var toasts
 
@@ -97,6 +98,7 @@ struct PickleSyncSection: View {
 
         M3SectionTitle(title: "피클 추천")
         M3Group {
+            downloadExtensionPicker
             valueRow("받은 추천곡", value: "\(pickle.recommendations.count)곡", systemImage: "sparkles")
             Button {
                 refreshRecommendations()
@@ -117,7 +119,64 @@ struct PickleSyncSection: View {
             .buttonStyle(.plain)
             .disabled(!pickle.isConfigured || isRefreshingRecommendations || pickle.isLoadingRecommendations)
         }
-        M3Footnote(text: "추천곡은 홈 화면의 '피클 추천'에서 받기·모두 받기로 바로 다운로드 대기열에 넣을 수 있어요. 이미 보관함에 있는 곡은 받지 않고 표시만 해요.")
+        M3Footnote(text: "추천곡은 홈 화면의 '피클 추천'에서 받기·모두 받기로 바로 다운로드 대기열에 넣을 수 있어요. 이미 보관함에 있는 곡은 받지 않고 표시만 해요. 받을 때는 고른 다운로드 확장(기본: 유튜브 뮤직)을 먼저 쓰고, 거기서 찾지 못한 곡만 다른 확장으로 넘어가요.")
+    }
+
+    // MARK: 다운로드 확장
+
+    private var downloadProviders: [InstalledExtension] {
+        extensionStore.compatibleInstallableExtensions
+    }
+
+    /// 저장해 둔 확장이 지금은 쓸 수 없으면 '자동'으로 보여 준다(저장값 자체는 지우지 않는다).
+    private var downloadExtensionSelection: Binding<String> {
+        Binding(
+            get: { pickle.preferredDownloadProvider(in: downloadProviders)?.id ?? "" },
+            set: { pickle.preferredDownloadExtensionID = $0 }
+        )
+    }
+
+    private var downloadExtensionTitle: String {
+        pickle.preferredDownloadProvider(in: downloadProviders)?.title ?? "자동 (유튜브 우선)"
+    }
+
+    private var downloadExtensionSubtitle: String {
+        if let provider = pickle.preferredDownloadProvider(in: downloadProviders) {
+            return "\(provider.title)에서 먼저 찾고, 없을 때만 다른 확장을 써요"
+        }
+        if !pickle.preferredDownloadExtensionID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            return "고른 확장이 지금은 설치돼 있지 않아 자동(유튜브 우선)으로 찾아요"
+        }
+        if downloadProviders.isEmpty {
+            return "설치된 다운로드 확장이 없어요 · 확장을 설치하면 여기서 고를 수 있어요"
+        }
+        return "유튜브 뮤직 확장에서 먼저 찾고, 없을 때만 다른 다운로드 확장을 써요"
+    }
+
+    /// 추천곡을 받을 때 먼저 쓸 다운로드 확장 선택 메뉴 (자동 = 유튜브 우선 / 설치된 다운로드 확장)
+    private var downloadExtensionPicker: some View {
+        Picker(selection: downloadExtensionSelection) {
+            Text("자동 (유튜브 우선)").tag("")
+            ForEach(downloadProviders) { provider in
+                Text(provider.title).tag(provider.id)
+            }
+        } label: {
+            M3Row(title: "추천 다운로드 확장",
+                  subtitle: downloadExtensionSubtitle,
+                  systemImage: "puzzlepiece.extension") {
+                HStack(spacing: 4) {
+                    Text(downloadExtensionTitle)
+                        .font(.m3BodyMedium.weight(.semibold))
+                        .foregroundStyle(Color.m3Primary)
+                        .lineLimit(1)
+                    Image(systemName: "chevron.up.chevron.down")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(Color.m3OnSurfaceVariant.opacity(0.6))
+                }
+            }
+        }
+        .pickerStyle(.menu)
+        .accessibilityLabel("추천 다운로드 확장")
     }
 
     private var lastSyncLabel: String {
